@@ -17,6 +17,12 @@ Conclusion: <what we take from it, or "not written">
 
 ---
 
+## 2026-12-10 · audit-2026-11 · audit · PR #<n> · tentative
+Read-only audit of the repo and every stored run (no training, no code or protocol change): metrics, repo map, harvest of all 416 run directories into one table, experiment ledger checked against the runs, candidate paper claims, data assumptions.
+Result: 416 runs, all completed (273 MPS, 55 CPU, 88 residual_flags without wall time); split 80 / 10 / 10 interleaved in every config, 152 / 19 / 19 windows, each test window 1–2 snapshots from a training window. Nektar: dt = 0.1, 200 snapshots, post-transient (peak of POD a1 changes −0.014 % over 3 cycles), shedding period 59.0 snapshots (3.39 periods in the record). Every probe reads u and v; the 8 QR-placed probes all sit on the centreline rows (y = ±0.041, x ≈ 2.6–4.8) for every seed. Median wall time per seed: SDN 15 s, SHRED 34 s, v2 52 s, v1 85 s (MPS); POD-SHRED 13 s (CPU); gappy POD 0.6 s.
+Conclusion: Limits that apply to every result: one flow, few windows and an interleaved split, so test error measures interpolation between nearby training snapshots; a physically unrelated input already gets SHRED to 0.0105 (probes 0.0040). Claims and their evidence strength in `docs/audit/04_synthesis.md`.
+→ docs/audit/00_metrics.md … 05_assumptions.md, docs/audit/runs.parquet (= runs.csv), scripts/harvest_runs.py
+
 ## 2026-11-23 · residual_v1 · exp · PR #<n> · tentative
 Can v1 learn to use its own residual? `ResidualSHREDv1`: one v1 network, pass 1 with the residual channels at 0, r = last-lag reading − pass-1 prediction at the probe (scaled, gradient stopped), pass 2 with r as 2 extra input channels per probe at every lag; loss MSE(pass 2) + MSE(pass 1) via a new off-by-default `fit` hook (`target_aux_loss`). Trained on unflagged garbage (p = 0.3), 3 seeds, MPS; compared on the random_readings draws with v1-garbage, v1-mixed and v1-missing; ablation = the same network with r = 0.
 Result: k = 1 / 2 / 4: residual v1 0.033 / 0.041 / 0.081; its own pass 1 (r = 0) 0.034 / 0.042 / 0.079; v1-garbage 0.041 / 0.055 / 0.111; v1-mixed (no flags) 0.022 / 0.030 / 0.068; v1-missing oracle 0.0115 / 0.0125 / 0.0187. Clean 0.025 (v1-garbage 0.032, v1-mixed 0.017). 157 s per run (≈ 3× v1-garbage), 513 epochs. v1-garbage had stopped early (best validation at ≈ 200 epochs on 2 seeds, training error ≈ clean test error); check run v1-garbage with early stopping off (1000 epochs): 0.029 / 0.034 / 0.067, better than residual v1 at k = 1, 2, 4.
