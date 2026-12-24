@@ -240,3 +240,58 @@ def gappy_pod_reconstruct(
         coef, *_ = np.linalg.lstsq(CU[available][:, :r_eff], y[rows][:, available].T, rcond=None)
         out[rows] = (basis[:, :r_eff] @ coef).T
     return out.astype(np.asarray(sensor_measurements).dtype, copy=False)
+
+
+def _time_shift(field: np.ndarray, shift: float) -> tuple[np.ndarray, np.ndarray]:
+    """(field[t], field[t + shift]) over every t where t + shift is in range; fractional shifts interpolate linearly."""
+    lo, frac = int(np.floor(shift)), float(shift - np.floor(shift))
+    n = field.shape[0] - lo - (1 if frac > 0 else 0)
+    if n <= 0:
+        raise ValueError(f"shift {shift} leaves no overlapping snapshots")
+    later = field[lo:lo + n] if frac == 0 else (1 - frac) * field[lo:lo + n] + frac * field[lo + 1:lo + 1 + n]
+    return field[:n], later
+
+
+def mirror_symmetry_errors(u: np.ndarray, v: np.ndarray, shift: float, mirror: bool = True) -> dict[str, float]:
+    """Relative errors of the shift-reflect symmetry of a wake: u(x, y, t) vs u(x, -y, t + shift), v vs -v(x, -y, t + shift).
+
+    u, v: (T, nx, ny) with the last axis the cross-stream coordinate on a grid symmetric about y = 0, so reversing it
+    maps y to -y. Error = ||a - b|| / ||a|| over every snapshot pair in range. mirror=False compares u, v with their
+    own unreflected values at t + shift (plain periodicity).
+    """
+    out = {}
+    for name, field, sign in (("u", u, 1.0), ("v", v, -1.0)):
+        now, later = _time_shift(np.asarray(field, dtype=np.float64), shift)
+        mirrored = sign * later[..., ::-1] if mirror else later
+        out[name] = float(np.linalg.norm(now - mirrored) / np.linalg.norm(now))
+    return out
+
+
+NEAREST_RULES = ("plain", "capped", "best1")
+
+
+def nearest_window(x: np.ndarray, train_windows: np.ndarray, channels: int, rule: str, cap: float | None = None,
+                   exclude: np.ndarray | None = None) -> np.ndarray:
+    """Index of the most similar training window for each query window (nearest-neighbour baseline).
+
+    x: (B, lags, C*N) and train_windows: (M, lags, C*N), scaled, columns channel-major (c * N + probe).
+    Per training window and probe j, d_j = sum over lags and channels of the squared difference; probes combine by
+    ``rule``: plain = sum_j d_j, capped = sum_j min(d_j, cap), best1 = min_j d_j. ``exclude`` (B, M) bool removes
+    training windows per query. Returns (B,) indices into train_windows.
+    """
+    if rule not in NEAREST_RULES:
+        raise ValueError(f"rule must be one of {NEAREST_RULES}, got {rule!r}")
+    if rule == "capped" and cap is None:
+        raise ValueError("rule 'capped' needs cap")
+    B, lags, cols = x.shape
+    n = cols // channels
+    q = np.asarray(x, dtype=np.float64).reshape(B, 1, lags, channels, n)
+    w = np.asarray(train_windows, dtype=np.float64).reshape(1, -1, lags, channels, n)
+    best = np.empty(B, dtype=int)
+    for start in range(0, B, 256):  # bounded memory: 256 x M x lags x C x N
+        d = ((q[start:start + 256] - w) ** 2).sum(axis=(2, 3))  # (b, M, N)
+        score = d.sum(-1) if rule == "plain" else np.minimum(d, cap).sum(-1) if rule == "capped" else d.min(-1)
+        if exclude is not None:
+            score = np.where(exclude[start:start + 256], np.inf, score)
+        best[start:start + 256] = score.argmin(axis=1)
+    return best

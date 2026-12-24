@@ -53,6 +53,7 @@ from .data import (
     build_sensor_windows,
     gappy_pod_reconstruct,
     load_dataset,
+    nearest_window,
     nektar_point_coordinates,
     qr_place_probes,
     split_window_indices,
@@ -63,6 +64,7 @@ from .senseiver import SenseiverSDN
 from .wave_data import wave_point_coordinates
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+UNTRAINED_KINDS = ("pod", "nearest")  # no training config in their fingerprint
 LATENT_KINDS = ("shred", "pod_shred", "pod_trunk_shred", "trunk_shred", "flow_trunk_shred", "senseiver_sdn", "robust_v1", "robust_v2", "residual_v1")
 
 
@@ -517,7 +519,7 @@ def run_config(cfg, run, seed: int) -> dict[str, Any]:
         "eval": {"draws": int(cfg.eval.draws),
                  "conditions": {k: spec_dict(spec) for k, (spec, _) in eval_conditions(cfg).items()}},
     }
-    if method.kind != "pod":
+    if method.kind not in UNTRAINED_KINDS:
         config["train"] = OmegaConf.to_container(cfg.train)
         config["train_corruption"] = spec_dict(corruption_spec(cfg, run.train))
     # Only when non-default, so earlier runs keep their fingerprints.
@@ -620,6 +622,24 @@ def _train_and_evaluate(cfg, sd: SeedData, run, device: str) -> tuple[dict, dict
             return (np.clip(recon, lo, hi) if bool(method.clip) else recon), None
 
         metrics, arrays = _evaluate(cfg, sd, recon_fn, panel_windows)
+        return metrics, arrays, None
+
+    if kind == "nearest":  # untrained lookup over the clean training windows; sees exactly a mask-free network's input
+        train_windows, train_targets = sd.windows[sd.train_idx], sd.load_X[sd.train_idx + lags - 1]
+        test_windows = sd.windows[sd.eval_idx]
+        draws = sd.test_noise.shape[0]
+        chosen = []  # selected training window per row, in _evaluate's call order (clean, then each condition)
+
+        def recon_fn(noise, mask, spec, rng):
+            base = test_windows if noise is None else np.tile(test_windows, (draws, 1, 1))
+            x = _format_inputs(sd, base, noise, mask, spec, method, rng)
+            best = nearest_window(x, train_windows, sd.channels, str(method.rule), method.get("cap"))
+            chosen.append(sd.train_idx[best])
+            return train_targets[best], None
+
+        metrics, arrays = _evaluate(cfg, sd, recon_fn, panel_windows)
+        for tag, idx in zip(["clean", *eval_conditions(cfg)], chosen):
+            arrays[f"{tag}_nn_idx"] = idx
         return metrics, arrays, None
 
     spec = corruption_spec(cfg, run.train)

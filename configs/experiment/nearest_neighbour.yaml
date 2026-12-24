@@ -1,0 +1,15 @@
+# @package _global_
+# Stage 2: how much of the task does a lookup of the most similar clean training window solve? Untrained.
+# Conditions as fair_training. record: experiments/nearest_neighbour/README.md
+name: nearest_neighbour
+runs:
+  - {method: nn_plain, train: clean}
+  - {method: nn_capped, train: clean}
+  - {method: nn_best1, train: clean}
+  - {method: nn_capped_003, train: clean}
+  - {method: nn_capped_03, train: clean}
+  - {method: gappy_pod, train: clean}
+eval:
+  conditions:
+    - {corruption: clean, flags: oracle, ps: [0.0]}
+    - {corruption: garbage, flags: silent, ks: all}

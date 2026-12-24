@@ -1,0 +1,6 @@
+# Untrained nearest-neighbour lookup over the clean training windows (input = a mask-free network's input).
+# Rule capped: sum over probes of min(d_j, cap); cap 0.3 (sensitivity check). No flags.
+kind: nearest
+mask_input: false
+rule: capped
+cap: 0.3
