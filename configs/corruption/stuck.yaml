@@ -1,0 +1,6 @@
+# Faulty probes hold their first-lag reading (noise included) for the whole window, in every channel.
+# Over a 10-lag window the last reading is off by 0.38 on average (scaled), against 0.50 for garbage.
+noise: true
+fault: stuck
+flags: silent
+p: 0.3

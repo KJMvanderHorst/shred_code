@@ -1,0 +1,17 @@
+# @package _global_
+# Stage 4 check without training: lookup and gappy POD on the block split, seeds 0-4.
+# Expected: lookup stays accurate on block and gets clearly worse on phase. record: experiments/splits/README.md
+name: nearest_neighbour_block
+data:
+  split_mode: block
+  split: [70, 15, 15]
+runs:
+  - {method: nn_plain, train: clean}
+  - {method: nn_capped, train: clean}
+  - {method: nn_best1, train: clean}
+  - {method: gappy_pod, train: clean}
+eval:
+  seeds: [0, 1, 2, 3, 4]
+  conditions:
+    - {corruption: clean, flags: oracle, ps: [0.0]}
+    - {corruption: garbage, flags: silent, ks: all}

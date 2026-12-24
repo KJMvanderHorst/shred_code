@@ -55,6 +55,8 @@ from .data import (
     load_dataset,
     nearest_window,
     nektar_point_coordinates,
+    block_split_indices,
+    phase_split_indices,
     qr_place_probes,
     split_window_indices,
 )
@@ -108,6 +110,30 @@ def eval_split(cfg) -> str:
     if split not in EVAL_SPLITS:
         raise ValueError(f"eval.split must be one of {EVAL_SPLITS}, got {split!r}")
     return split
+
+
+SPLIT_MODES = ("interleaved", "block", "phase")
+
+
+def split_mode(cfg) -> str:
+    """data.split_mode; absent = interleaved, so earlier runs keep their fingerprints."""
+    mode = str(cfg.data.get("split_mode") or "interleaved")
+    if mode not in SPLIT_MODES:
+        raise ValueError(f"data.split_mode must be one of {SPLIT_MODES}, got {mode!r}")
+    return mode
+
+
+def split_indices(cfg, n_windows: int, seed: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    mode, lags = split_mode(cfg), int(cfg.data.lags)
+    if mode == "phase":  # data.split percentages are ignored
+        if cfg.data.get("period") is None:
+            raise ValueError("data.split_mode: phase needs data.period")
+        return phase_split_indices(n_windows, lags, int(cfg.data.period), seed)
+    if mode == "block":
+        return block_split_indices(n_windows, [float(v) for v in cfg.data.split], gap=lags - 1)
+    return split_window_indices(n_windows, train_percentage=float(cfg.data.split[0]),
+                                val_percentage=float(cfg.data.split[1]), test_percentage=float(cfg.data.split[2]),
+                                seed=seed)
 
 
 def placement(cfg) -> str:
@@ -284,6 +310,7 @@ class SeedData:
     train_idx: np.ndarray
     valid_idx: np.ndarray
     test_idx: np.ndarray
+    fit_idx: np.ndarray           # rows of load_X the scaler, POD basis, placement and noise level are fitted on
     eval_idx: np.ndarray          # windows evaluated: test_idx, or valid_idx with eval.split=valid
     windows: np.ndarray           # (n - lags, lags, C*N) scaled, clean
     sigma: np.ndarray             # (C*N,) unscaled noise std
@@ -321,18 +348,14 @@ def prepare_seed(cfg, seed: int, input: str = "probes") -> SeedData:
     lags = int(cfg.data.lags)
     num_sensors = int(cfg.sensors.num)
 
-    train_idx, valid_idx, test_idx = split_window_indices(
-        load_X.shape[0] - lags,
-        train_percentage=float(cfg.data.split[0]),
-        val_percentage=float(cfg.data.split[1]),
-        test_percentage=float(cfg.data.split[2]),
-        seed=seed,
-    )
+    train_idx, valid_idx, test_idx = split_indices(cfg, load_X.shape[0] - lags, seed)
+    # phase split: fit on the training *targets*; window start snapshots can lie inside the held-out arc
+    fit_idx = train_idx + lags - 1 if split_mode(cfg) == "phase" else train_idx
     kind = placement(cfg)
     if kind == "qr":
-        locations, U_r = qr_place_probes(load_X[train_idx].T, num_sensors, int(cfg.sensors.rank), n_points)
+        locations, U_r = qr_place_probes(load_X[fit_idx].T, num_sensors, int(cfg.sensors.rank), n_points)
     else:  # same POD basis as qr_place_probes, other probe points
-        U_r = np.linalg.svd(load_X[train_idx].T, full_matrices=False)[0][:, : int(cfg.sensors.rank)]
+        U_r = np.linalg.svd(load_X[fit_idx].T, full_matrices=False)[0][:, : int(cfg.sensors.rank)]
         if kind == "random":
             locations = np.random.default_rng([seed, 7]).choice(n_points, num_sensors, replace=False)
         else:
@@ -341,7 +364,7 @@ def prepare_seed(cfg, seed: int, input: str = "probes") -> SeedData:
                     or locations.min() < 0 or locations.max() >= n_points:
                 raise ValueError(f"sensors.locations must be {num_sensors} distinct grid points in [0, {n_points})")
     state_indices = np.concatenate([locations + c * n_points for c in range(channels)])
-    scaler = MinMaxScaler().fit(load_X[train_idx])
+    scaler = MinMaxScaler().fit(load_X[fit_idx])
     transformed_X = scaler.transform(load_X).astype(np.float32)
     windows = build_sensor_windows(transformed_X, state_indices, lags)
 
@@ -349,7 +372,7 @@ def prepare_seed(cfg, seed: int, input: str = "probes") -> SeedData:
     span = float((point_coordinates.max(axis=0) - lo).max())
     sensor_coordinates = ((point_coordinates[locations] - lo) / span).astype(np.float32)
 
-    sigma = noise_std_from_training(load_X[train_idx][:, state_indices], float(cfg.noise_frac))
+    sigma = noise_std_from_training(load_X[fit_idx][:, state_indices], float(cfg.noise_frac))
     sensor_range = (scaler.data_max_ - scaler.data_min_)[state_indices].astype(np.float32)
     if input in ("wave_input", "random_input"):
         if input == "wave_input":
@@ -391,7 +414,7 @@ def prepare_seed(cfg, seed: int, input: str = "probes") -> SeedData:
         seed=seed, load_X=load_X, transformed_X=transformed_X, scaler=scaler, nx=nx, ny=ny,
         n_points=n_points, channels=channels, locations=locations, state_indices=state_indices,
         point_coordinates=point_coordinates, sensor_coordinates=sensor_coordinates, U_r=U_r,
-        train_idx=train_idx, valid_idx=valid_idx, test_idx=test_idx, eval_idx=eval_idx, windows=windows, sigma=sigma,
+        train_idx=train_idx, valid_idx=valid_idx, test_idx=test_idx, fit_idx=fit_idx, eval_idx=eval_idx, windows=windows, sigma=sigma,
         sensor_range=sensor_range, valid_noise=valid_noise, valid_rng_state=rng_val.bit_generator.state,
         test_noise=test_noise, test_mask=test_mask, truth=truth, eval_split=split,
     )
@@ -451,7 +474,7 @@ def _build_model(sd: SeedData, method, device: str, data=None) -> torch.nn.Modul
             n_colloc=int(method.n_colloc),
         )
     elif kind == "pod_shred":
-        model = PODSHRED(c * n, sd.load_X[sd.train_idx], c, int(method.rank), sd.scaler.scale_, sd.scaler.min_,
+        model = PODSHRED(c * n, sd.load_X[sd.fit_idx], c, int(method.rank), sd.scaler.scale_, sd.scaler.min_,
                          hidden_size=int(method.hidden_size), hidden_layers=int(method.hidden_layers),
                          l1=int(method.l1), l2=int(method.l2), dropout=float(method.dropout),
                          recurrent_cell=str(method.recurrent_cell))
@@ -459,7 +482,7 @@ def _build_model(sd: SeedData, method, device: str, data=None) -> torch.nn.Modul
         if data is None or str(data.source) != "nektar" or c != 2:
             raise ValueError("pod_trunk_shred needs Nektar u, v data (continuity is a 2D (u, v) constraint)")
         model = PODTrunkSHRED(
-            c * n, sd.load_X[sd.train_idx], c, int(method.rank), sd.scaler.scale_, sd.scaler.min_,
+            c * n, sd.load_X[sd.fit_idx], c, int(method.rank), sd.scaler.scale_, sd.scaler.min_,
             sd.point_coordinates, trunk_width=int(method.trunk_width), trunk_layers=int(method.trunk_layers),
             num_frequencies=int(method.num_frequencies), fit_steps=int(method.fit_steps), fit_lr=float(method.fit_lr),
             physics_weight=float(method.physics_weight), n_colloc=int(method.n_colloc),
@@ -757,6 +780,8 @@ def _run_one(cfg, run, seed: int, sds: dict, device: str) -> dict[str, Any]:
     }
     if sd.eval_split != "test":
         payload["eval_split"] = sd.eval_split
+    if split_mode(cfg) != "interleaved":  # log the split sizes (phase: they vary with the seed)
+        payload["split_counts"] = {"train": len(sd.train_idx), "valid": len(sd.valid_idx), "test": len(sd.test_idx)}
     try:
         metrics, arrays, model = _train_and_evaluate(cfg, sd, run, device)
         out_dir.mkdir(parents=True, exist_ok=True)

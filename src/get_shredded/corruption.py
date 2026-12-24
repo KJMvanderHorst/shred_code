@@ -10,6 +10,9 @@ Faults (``CorruptionSpec.fault``):
 - ``missing``: faulty probes read ``fill`` (scaled input space).
 - ``garbage``: faulty probes read fresh N(garbage_mean, garbage_std) values at
   every lag (scaled input space).
+- ``stuck``: faulty probes hold their first-lag reading (noise included) for the
+  whole window, in every channel. Needs windowed input (B, lags, C*N); draws no
+  random numbers.
 
 Flags (``CorruptionSpec.flags``), for models that take a mask input:
 ``oracle`` appends the true fault mask, ``silent`` appends an all-zero mask.
@@ -38,7 +41,7 @@ __all__ = [
     "spec_dict",
 ]
 
-FAULTS = ("none", "missing", "garbage")
+FAULTS = ("none", "missing", "garbage", "stuck")
 FLAGS = ("oracle", "silent")
 
 
@@ -132,7 +135,11 @@ def apply_fault(
     full = expand_mask(mask, channels)
     if x.ndim == 3:
         full = full[:, None, :]
-    if spec.fault == "missing":
+    if spec.fault == "stuck":
+        if x.ndim != 3:
+            raise ValueError("fault 'stuck' needs windowed input (B, lags, C*N): there is no first lag to hold")
+        replacement = x[:, :1, :]
+    elif spec.fault == "missing":
         replacement = np.asarray(spec.fill, dtype=x.dtype)
     else:
         replacement = (spec.garbage_mean + spec.garbage_std * rng.standard_normal(x.shape)).astype(x.dtype)
@@ -158,6 +165,8 @@ def make_augmenter(
         std = torch.zeros_like(std)
 
     def _augment(x: Tensor) -> Tensor:
+        if spec.fault == "stuck" and x.ndim != 3:  # e.g. kind sdn trains on the last snapshot only
+            raise ValueError("fault 'stuck' needs windowed input (B, lags, C*N): there is no first lag to hold")
         out = x + torch.randn_like(x) * std.to(x.device)
         mask = sample_dropout_mask_torch(x.shape[0], num_sensors, spec.p, device=x.device)
         full = expand_mask(mask, channels)
@@ -167,6 +176,8 @@ def make_augmenter(
             out = out.masked_fill(full, spec.fill)
         elif spec.fault == "garbage":
             out = torch.where(full, spec.garbage_mean + spec.garbage_std * torch.randn_like(out), out)
+        elif spec.fault == "stuck":
+            out = torch.where(full, out[:, :1, :], out)
         if mask_input:
             flags = mask.to(out.dtype) if spec.flags == "oracle" else torch.zeros_like(mask, dtype=out.dtype)
             if spec.flags == "oracle" and spec.flag_frac < 1:  # only then: default keeps the torch RNG stream

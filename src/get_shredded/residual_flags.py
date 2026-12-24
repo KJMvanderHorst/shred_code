@@ -98,7 +98,7 @@ def self_influence(model, method, sd, deltas, device: str) -> np.ndarray:
     cn = sd.channels * sd.num_sensors
     x = _format_inputs(sd, sd.windows[sd.test_idx], None, None, CorruptionSpec(noise=False), method)
     base = sd.scaler.inverse_transform(_predict(model, x, device, False)[0])[:, sd.state_indices]
-    std = sd.load_X[sd.train_idx][:, sd.state_indices].std(axis=0)
+    std = sd.load_X[sd.fit_idx][:, sd.state_indices].std(axis=0)
     out = np.zeros((len(deltas), cn, cn))
     for i, factor in enumerate(deltas):
         for col in range(cn):

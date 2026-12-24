@@ -9,16 +9,9 @@ from scipy.io import loadmat
 from .wave_data import load_wave_data
 
 
-def split_window_indices(
-    n_windows: int,
-    *,
-    train_percentage: float,
-    val_percentage: float,
-    test_percentage: float,
-    seed: int,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Return reproducible interleaved train, validation, and test indices."""
-    percentages = np.asarray([train_percentage, val_percentage, test_percentage], dtype=float)
+def _split_counts(n_windows: int, percentages) -> np.ndarray:
+    """Train / validation / test counts from percentages, largest remainder rounding, each at least 1."""
+    percentages = np.asarray(percentages, dtype=float)
     if np.any(percentages <= 0) or not np.isclose(percentages.sum(), 100.0):
         raise ValueError("train, validation, and test percentages must be positive and sum to 100")
     if n_windows < 3:
@@ -33,7 +26,51 @@ def split_window_indices(
             "percentages must produce at least one window per split "
             f"(n_windows={n_windows}, percentages={percentages.tolist()})"
         )
+    return counts
 
+
+def block_split_indices(n_windows: int, percentages, gap: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Train, then validation, then test in time order; ``gap`` windows dropped at each boundary.
+
+    With gap = lags - 1 no snapshot is shared between splits. The percentages apply to the n_windows - 2 * gap
+    windows that remain. Independent of the seed.
+    """
+    counts = _split_counts(n_windows - 2 * gap, percentages)
+    train = np.arange(counts[0])
+    valid = np.arange(counts[1]) + train[-1] + 1 + gap
+    test = np.arange(counts[2]) + valid[-1] + 1 + gap
+    return train, valid, test
+
+
+def phase_split_indices(n_windows: int, lags: int, period: int, seed: int,
+                        arc: int = 9) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Hold out target phases: test = windows whose target phase (i + lags - 1) mod period falls in an arc of ``arc``
+    consecutive phases starting at a = default_rng([seed, 9]).integers(period); validation = the arc starting at
+    a + period // 2 (by the wake's shift-reflect symmetry, the test arc's mirror image); train = the rest.
+    Only targets are held out: a training window's input frames may lie inside a held-out arc.
+    """
+    start = int(np.random.default_rng([seed, 9]).integers(period))
+    phase = (np.arange(n_windows) + lags - 1) % period
+    test_phases = (start + np.arange(arc)) % period
+    valid_phases = (start + period // 2 + np.arange(arc)) % period
+    test = np.flatnonzero(np.isin(phase, test_phases))
+    valid = np.flatnonzero(np.isin(phase, valid_phases))
+    train = np.flatnonzero(~np.isin(phase, np.concatenate([test_phases, valid_phases])))
+    if min(len(train), len(valid), len(test)) == 0:
+        raise ValueError(f"phase split leaves a split empty (train {len(train)}, valid {len(valid)}, test {len(test)})")
+    return train, valid, test
+
+
+def split_window_indices(
+    n_windows: int,
+    *,
+    train_percentage: float,
+    val_percentage: float,
+    test_percentage: float,
+    seed: int,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Return reproducible interleaved train, validation, and test indices."""
+    counts = _split_counts(n_windows, (train_percentage, val_percentage, test_percentage))
     permutation = np.random.default_rng(seed).permutation(n_windows)
     train_end = counts[0]
     val_end = train_end + counts[1]

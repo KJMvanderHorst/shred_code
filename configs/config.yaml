@@ -46,6 +46,7 @@ defaults:
   - corruption@corruptions.missing: missing
   - corruption@corruptions.garbage: garbage
   - corruption@corruptions.garbage_mixed: garbage_mixed
+  - corruption@corruptions.stuck: stuck
   - override hydra/job_logging: disabled
   - override hydra/hydra_logging: disabled
   - _self_
