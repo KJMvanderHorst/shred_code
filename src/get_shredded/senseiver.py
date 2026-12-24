@@ -42,10 +42,18 @@ sine_cosine_spatial_encoding = spatial_positional_encoding
 
 
 class _LatentAttentionBlock(nn.Module):
-    """Multi-head attention block with a residual connection."""
+    """Multi-head attention block with a residual connection.
 
-    def __init__(self, embed_dim: int, num_heads: int, dropout: float = 0.0) -> None:
+    ``norm_kv=False`` feeds the key/value tokens unnormalised (the query is still normalised); ``uniform=True``
+    replaces the softmax weights by equal weights over the unmasked tokens (value and output projections of
+    ``mha`` kept). Both only for experiments/mechanism; the defaults are the original block.
+    """
+
+    def __init__(self, embed_dim: int, num_heads: int, dropout: float = 0.0, norm_kv: bool = True,
+                 uniform: bool = False) -> None:
         super().__init__()
+        self.norm_kv = norm_kv
+        self.uniform = uniform
         self.norm = nn.LayerNorm(embed_dim)
         self.mha = nn.MultiheadAttention(
             embed_dim,
@@ -61,10 +69,22 @@ class _LatentAttentionBlock(nn.Module):
         if key_value is None:
             key_value = query
         q = self.norm(query)
-        k = self.norm(key_value)
-        v = self.norm(key_value)
-        out, _ = self.mha(q, k, v, key_padding_mask=key_padding_mask, need_weights=False)
+        k = self.norm(key_value) if self.norm_kv else key_value
+        v = self.norm(key_value) if self.norm_kv else key_value
+        if self.uniform:
+            out = self.uniform_attention(v, key_padding_mask).expand(-1, q.shape[1], -1)
+        else:
+            out, _ = self.mha(q, k, v, key_padding_mask=key_padding_mask, need_weights=False)
         return self.out_proj(out) + query
+
+    def uniform_attention(self, v: Tensor, key_padding_mask: Tensor | None = None) -> Tensor:
+        """(batch, 1, embed_dim): ``mha`` with every weight 1 / (unmasked tokens), the same for each head and query."""
+        e = self.mha.embed_dim
+        values = nn.functional.linear(v, self.mha.in_proj_weight[2 * e:], self.mha.in_proj_bias[2 * e:])
+        keep = torch.ones_like(values[..., :1]) if key_padding_mask is None else \
+            (~key_padding_mask).unsqueeze(-1).to(values.dtype)
+        mean = (values * keep).sum(dim=1, keepdim=True) / keep.sum(dim=1, keepdim=True)
+        return self.mha.out_proj(mean)
 
 
 class SenseiverEncoder(nn.Module):
@@ -81,6 +101,8 @@ class SenseiverEncoder(nn.Module):
         encoder_hidden_dim: int | None = None,
         dropout: float = 0.0,
         null_token: bool = False,
+        cross_norm_kv: bool = True,
+        cross_uniform: bool = False,
     ) -> None:
         super().__init__()
         if encoder_hidden_dim is None:
@@ -103,7 +125,8 @@ class SenseiverEncoder(nn.Module):
         )
         self.sensor_to_latent = nn.Linear(encoder_hidden_dim, self.latent_dim)
 
-        self.encoder_cross_attention = _LatentAttentionBlock(self.latent_dim, num_heads, dropout)
+        self.encoder_cross_attention = _LatentAttentionBlock(self.latent_dim, num_heads, dropout,
+                                                             norm_kv=cross_norm_kv, uniform=cross_uniform)
         self.encoder_recurrent_block = _LatentAttentionBlock(self.latent_dim, num_heads, dropout)
 
         # Optional learned key/value token that is never masked, so cross-attention

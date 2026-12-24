@@ -1,0 +1,12 @@
+# experiments/mechanism: v1 with LayerNorm on the embedded probe tokens, before the key and value projections
+kind: robust_v1
+mask_input: true
+hidden_size: 64
+num_heads: 4
+embed_dim: 32
+num_frequencies: 8
+l1: 350
+l2: 400
+dropout: 0.0
+null_token: true            # learned never-masked token in masked attention
+embed_norm: true

@@ -505,6 +505,7 @@ def _build_model(sd: SeedData, method, device: str, data=None) -> torch.nn.Modul
             n, m, coords, hidden_size=int(method.hidden_size), num_heads=int(method.num_heads),
             embed_dim=int(method.embed_dim), num_frequencies=int(method.num_frequencies), l1=int(method.l1),
             l2=int(method.l2), dropout=float(method.dropout), input_channels=c, null_token=bool(method.null_token),
+            embed_norm=bool(method.get("embed_norm", False)),
         )
         model = MaskedInputAdapter(inner, n, c)
     elif kind == "residual_v1":  # no mask input: the model's own residual is its fault signal
@@ -520,6 +521,8 @@ def _build_model(sd: SeedData, method, device: str, data=None) -> torch.nn.Modul
             num_frequencies=int(method.num_frequencies), num_heads=int(method.num_heads),
             hidden_size=int(method.hidden_size), hidden_layers=int(method.hidden_layers), l1=int(method.l1),
             l2=int(method.l2), dropout=float(method.dropout), input_channels=c, null_token=bool(method.null_token),
+            cross_norm_kv=bool(method.get("cross_norm_kv", True)),
+            cross_uniform=str(method.get("cross_attention", "softmax")) == "uniform",
         )
         model = MaskedInputAdapter(inner, n, c)
     else:

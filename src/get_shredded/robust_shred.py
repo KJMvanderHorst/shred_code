@@ -39,6 +39,7 @@ class RobustSHREDv1(nn.Module):
         dropout: float = 0.0,
         input_channels: int = 1,
         null_token: bool = False,
+        embed_norm: bool = False,
     ) -> None:
         super().__init__()
         coordinates = torch.as_tensor(sensor_coordinates, dtype=torch.float32)
@@ -63,6 +64,8 @@ class RobustSHREDv1(nn.Module):
         if null_token:
             self.null_key = nn.Parameter(torch.randn(1, 1, hidden_size) * 0.02)
             self.null_value = nn.Parameter(torch.randn(1, 1, hidden_size) * 0.02)
+        # experiments/mechanism: LayerNorm on the probe tokens; created last and RNG-free, so other weights are unchanged
+        self.embed_norm = nn.LayerNorm(embed_dim) if embed_norm else None
 
     def latent(self, x: Tensor, mask: Tensor | None = None, bias: Tensor | None = None) -> Tensor:
         """Final recurrent hidden state (batch, hidden_size).
@@ -92,6 +95,8 @@ class RobustSHREDv1(nn.Module):
         for timestep in range(x.shape[1]):
             values = x[:, timestep, :].reshape(batch_size, self.input_channels, self.num_sensors).transpose(1, 2)
             embedded = self.sensor_embed(torch.cat([values, positions], dim=-1))
+            if self.embed_norm is not None:
+                embedded = self.embed_norm(embedded)
             keys = self.key_projection(embedded)
             sensor_values = self.value_projection(embedded)
             if self.null_key is not None:
@@ -126,6 +131,8 @@ class RobustSHREDv2(nn.Module):
         dropout: float = 0.0,
         input_channels: int = 1,
         null_token: bool = False,
+        cross_norm_kv: bool = True,
+        cross_uniform: bool = False,
     ) -> None:
         super().__init__()
         coordinates = torch.as_tensor(sensor_coordinates, dtype=torch.float32)
@@ -143,6 +150,8 @@ class RobustSHREDv2(nn.Module):
             num_heads=num_heads,
             dropout=dropout,
             null_token=null_token,
+            cross_norm_kv=cross_norm_kv,
+            cross_uniform=cross_uniform,
         )
         latent_size = num_latents * latent_dim
         self.rnn = nn.GRU(latent_size, hidden_size, num_layers=hidden_layers, batch_first=True)
