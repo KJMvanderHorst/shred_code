@@ -13,6 +13,11 @@ defaults:
   - method@methods.robust_shred_v2: robust_shred_v2
   - method@methods.senseiver_sdn: senseiver_sdn
   - method@methods.gappy_pod: gappy_pod
+  - method@methods.nn_plain: nn_plain
+  - method@methods.nn_capped: nn_capped
+  - method@methods.nn_best1: nn_best1
+  - method@methods.nn_capped_003: nn_capped_003
+  - method@methods.nn_capped_03: nn_capped_03
   - method@methods.pod_shred: pod_shred
   - method@methods.pod_trunk_shred: pod_trunk_shred
   - method@methods.trunk_shred: trunk_shred
@@ -41,6 +46,7 @@ defaults:
   - corruption@corruptions.missing: missing
   - corruption@corruptions.garbage: garbage
   - corruption@corruptions.garbage_mixed: garbage_mixed
+  - corruption@corruptions.stuck: stuck
   - override hydra/job_logging: disabled
   - override hydra/hydra_logging: disabled
   - _self_

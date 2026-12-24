@@ -9,16 +9,9 @@ from scipy.io import loadmat
 from .wave_data import load_wave_data
 
 
-def split_window_indices(
-    n_windows: int,
-    *,
-    train_percentage: float,
-    val_percentage: float,
-    test_percentage: float,
-    seed: int,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Return reproducible interleaved train, validation, and test indices."""
-    percentages = np.asarray([train_percentage, val_percentage, test_percentage], dtype=float)
+def _split_counts(n_windows: int, percentages) -> np.ndarray:
+    """Train / validation / test counts from percentages, largest remainder rounding, each at least 1."""
+    percentages = np.asarray(percentages, dtype=float)
     if np.any(percentages <= 0) or not np.isclose(percentages.sum(), 100.0):
         raise ValueError("train, validation, and test percentages must be positive and sum to 100")
     if n_windows < 3:
@@ -33,7 +26,51 @@ def split_window_indices(
             "percentages must produce at least one window per split "
             f"(n_windows={n_windows}, percentages={percentages.tolist()})"
         )
+    return counts
 
+
+def block_split_indices(n_windows: int, percentages, gap: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Train, then validation, then test in time order; ``gap`` windows dropped at each boundary.
+
+    With gap = lags - 1 no snapshot is shared between splits. The percentages apply to the n_windows - 2 * gap
+    windows that remain. Independent of the seed.
+    """
+    counts = _split_counts(n_windows - 2 * gap, percentages)
+    train = np.arange(counts[0])
+    valid = np.arange(counts[1]) + train[-1] + 1 + gap
+    test = np.arange(counts[2]) + valid[-1] + 1 + gap
+    return train, valid, test
+
+
+def phase_split_indices(n_windows: int, lags: int, period: int, seed: int,
+                        arc: int = 9) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Hold out target phases: test = windows whose target phase (i + lags - 1) mod period falls in an arc of ``arc``
+    consecutive phases starting at a = default_rng([seed, 9]).integers(period); validation = the arc starting at
+    a + period // 2 (by the wake's shift-reflect symmetry, the test arc's mirror image); train = the rest.
+    Only targets are held out: a training window's input frames may lie inside a held-out arc.
+    """
+    start = int(np.random.default_rng([seed, 9]).integers(period))
+    phase = (np.arange(n_windows) + lags - 1) % period
+    test_phases = (start + np.arange(arc)) % period
+    valid_phases = (start + period // 2 + np.arange(arc)) % period
+    test = np.flatnonzero(np.isin(phase, test_phases))
+    valid = np.flatnonzero(np.isin(phase, valid_phases))
+    train = np.flatnonzero(~np.isin(phase, np.concatenate([test_phases, valid_phases])))
+    if min(len(train), len(valid), len(test)) == 0:
+        raise ValueError(f"phase split leaves a split empty (train {len(train)}, valid {len(valid)}, test {len(test)})")
+    return train, valid, test
+
+
+def split_window_indices(
+    n_windows: int,
+    *,
+    train_percentage: float,
+    val_percentage: float,
+    test_percentage: float,
+    seed: int,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Return reproducible interleaved train, validation, and test indices."""
+    counts = _split_counts(n_windows, (train_percentage, val_percentage, test_percentage))
     permutation = np.random.default_rng(seed).permutation(n_windows)
     train_end = counts[0]
     val_end = train_end + counts[1]
@@ -240,3 +277,58 @@ def gappy_pod_reconstruct(
         coef, *_ = np.linalg.lstsq(CU[available][:, :r_eff], y[rows][:, available].T, rcond=None)
         out[rows] = (basis[:, :r_eff] @ coef).T
     return out.astype(np.asarray(sensor_measurements).dtype, copy=False)
+
+
+def _time_shift(field: np.ndarray, shift: float) -> tuple[np.ndarray, np.ndarray]:
+    """(field[t], field[t + shift]) over every t where t + shift is in range; fractional shifts interpolate linearly."""
+    lo, frac = int(np.floor(shift)), float(shift - np.floor(shift))
+    n = field.shape[0] - lo - (1 if frac > 0 else 0)
+    if n <= 0:
+        raise ValueError(f"shift {shift} leaves no overlapping snapshots")
+    later = field[lo:lo + n] if frac == 0 else (1 - frac) * field[lo:lo + n] + frac * field[lo + 1:lo + 1 + n]
+    return field[:n], later
+
+
+def mirror_symmetry_errors(u: np.ndarray, v: np.ndarray, shift: float, mirror: bool = True) -> dict[str, float]:
+    """Relative errors of the shift-reflect symmetry of a wake: u(x, y, t) vs u(x, -y, t + shift), v vs -v(x, -y, t + shift).
+
+    u, v: (T, nx, ny) with the last axis the cross-stream coordinate on a grid symmetric about y = 0, so reversing it
+    maps y to -y. Error = ||a - b|| / ||a|| over every snapshot pair in range. mirror=False compares u, v with their
+    own unreflected values at t + shift (plain periodicity).
+    """
+    out = {}
+    for name, field, sign in (("u", u, 1.0), ("v", v, -1.0)):
+        now, later = _time_shift(np.asarray(field, dtype=np.float64), shift)
+        mirrored = sign * later[..., ::-1] if mirror else later
+        out[name] = float(np.linalg.norm(now - mirrored) / np.linalg.norm(now))
+    return out
+
+
+NEAREST_RULES = ("plain", "capped", "best1")
+
+
+def nearest_window(x: np.ndarray, train_windows: np.ndarray, channels: int, rule: str, cap: float | None = None,
+                   exclude: np.ndarray | None = None) -> np.ndarray:
+    """Index of the most similar training window for each query window (nearest-neighbour baseline).
+
+    x: (B, lags, C*N) and train_windows: (M, lags, C*N), scaled, columns channel-major (c * N + probe).
+    Per training window and probe j, d_j = sum over lags and channels of the squared difference; probes combine by
+    ``rule``: plain = sum_j d_j, capped = sum_j min(d_j, cap), best1 = min_j d_j. ``exclude`` (B, M) bool removes
+    training windows per query. Returns (B,) indices into train_windows.
+    """
+    if rule not in NEAREST_RULES:
+        raise ValueError(f"rule must be one of {NEAREST_RULES}, got {rule!r}")
+    if rule == "capped" and cap is None:
+        raise ValueError("rule 'capped' needs cap")
+    B, lags, cols = x.shape
+    n = cols // channels
+    q = np.asarray(x, dtype=np.float64).reshape(B, 1, lags, channels, n)
+    w = np.asarray(train_windows, dtype=np.float64).reshape(1, -1, lags, channels, n)
+    best = np.empty(B, dtype=int)
+    for start in range(0, B, 256):  # bounded memory: 256 x M x lags x C x N
+        d = ((q[start:start + 256] - w) ** 2).sum(axis=(2, 3))  # (b, M, N)
+        score = d.sum(-1) if rule == "plain" else np.minimum(d, cap).sum(-1) if rule == "capped" else d.min(-1)
+        if exclude is not None:
+            score = np.where(exclude[start:start + 256], np.inf, score)
+        best[start:start + 256] = score.argmin(axis=1)
+    return best

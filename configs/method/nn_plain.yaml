@@ -1,0 +1,5 @@
+# Untrained nearest-neighbour lookup over the clean training windows (input = a mask-free network's input).
+# d_j per probe = squared difference summed over lags and channels; rule plain. No flags.
+kind: nearest
+mask_input: false
+rule: plain

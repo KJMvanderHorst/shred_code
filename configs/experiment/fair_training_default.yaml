@@ -1,0 +1,16 @@
+# @package _global_
+# Stage 1: does v2 trained on garbage still beat SHRED trained on garbage on the test split?
+# Default training rule (1000 epochs, patience 5); SHRED also without early stopping (its 12 Dec validation choice).
+# Pair: fair_training_p25.yaml (same conditions, patience 25). record: experiments/fair_training/README.md
+name: fair_training_default
+runs:
+  - {method: shred, train: garbage}
+  - {method: shred, train: garbage, early_stopping: false}
+  - {method: robust_shred_v1, train: garbage}
+  - {method: robust_shred_v2, train: garbage}
+  - {method: sdn, train: garbage}
+  - {method: senseiver_sdn, train: garbage}
+eval:
+  conditions:
+    - {corruption: clean, flags: oracle, ps: [0.0]}
+    - {corruption: garbage, flags: silent, ks: all}

@@ -106,7 +106,7 @@ def test_garbage_augmenter_is_silent_and_fails_whole_probes() -> None:
     assert 0.2 < changed[:, :4].float().mean() < 0.4
 
 
-@pytest.mark.parametrize("kwargs", [{"fault": "stuck"}, {"flags": "maybe"}, {"fault": "none", "p": 0.3}])
+@pytest.mark.parametrize("kwargs", [{"fault": "drift"}, {"flags": "maybe"}, {"fault": "none", "p": 0.3}])
 def test_spec_rejects_invalid_settings(kwargs) -> None:
     with pytest.raises(ValueError):
         CorruptionSpec(**kwargs)
