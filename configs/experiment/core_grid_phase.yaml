@@ -1,0 +1,30 @@
+# @package _global_
+# Stage 5 core grid, phase split: under silent faults, does v2 beat SHRED trained on the same fault,
+# and does either beat a lookup? The three core_grid* files differ only in name and data. record: experiments/core_grid/README.md
+name: core_grid_phase
+data:
+  split_mode: phase
+  period: 59
+train: {epochs: 3000, patience: 25}
+runs:
+  - {method: shred, train: noise}
+  - {method: shred, train: missing}
+  - {method: shred, train: garbage}
+  - {method: shred, train: stuck}
+  - {method: robust_shred_v1, train: missing}
+  - {method: robust_shred_v1, train: garbage}
+  - {method: robust_shred_v1, train: stuck}
+  - {method: robust_shred_v2, train: missing}
+  - {method: robust_shred_v2, train: garbage}
+  - {method: robust_shred_v2, train: stuck}
+  - {method: gappy_pod, train: clean}
+  - {method: nn_plain, train: clean}
+  - {method: nn_capped, train: clean}
+  - {method: nn_best1, train: clean}
+eval:
+  seeds: [0, 1, 2, 3, 4]
+  conditions:
+    - {corruption: garbage, flags: silent, ks: all}
+    - {corruption: stuck, flags: silent, ks: all}
+    - {corruption: missing, flags: silent, ks: all}
+    - {corruption: missing, flags: oracle, ks: all}
