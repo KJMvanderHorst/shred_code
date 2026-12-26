@@ -1,6 +1,7 @@
 """experiments/mechanism 6a: inference on the garbage-trained SHRED, v1 and v2 of core_grid and core_grid_phase.
 
-    uv run python scripts/analyze_mechanism.py
+    uv run python scripts/analyze_mechanism.py            # 6a on SHRED, v1, v2
+    uv run python scripts/analyze_mechanism.py variants   # follow-up: response curve of the trained variants
 Per (experiment, seed, run): clean error and score (stored), the recomputed score (must match: bit-identical check),
 the score under constant garbage, v2's score with equal attention weights, and the extreme-reading response curve.
 Writes outputs/analysis/mechanism/<experiment>.json; prints one JSON line of checks per (experiment, seed, run).
@@ -54,5 +55,25 @@ def main() -> None:
         path.write_text(json.dumps(result, indent=1))
 
 
+VARIANTS = ("robust_shred_v1_norm__garbage", "robust_shred_v2_nonorm__garbage")
+
+
+def variants() -> None:
+    """Follow-up: the 6a.1 response curve (same z, stream [seed, 11]) of v1_norm and v2_nonorm."""
+    for experiment in ("mechanism", "mechanism_phase"):
+        cfg = load_config([f"+experiment={experiment}", "device=cpu"])
+        result = {"amplitudes": list(RESPONSE_AMPLITUDES), "seeds": {}}
+        for seed in cfg.eval.seeds:
+            sd = prepare_seed(cfg, seed)
+            z = np.random.default_rng([seed, 11]).standard_normal(
+                (len(sd.eval_idx), sd.num_sensors, sd.lags, sd.channels)).astype(np.float32)
+            result["seeds"][str(seed)] = {run: {"response": extreme_response(*_load(cfg, sd, run, seed, "cpu"), sd, z)}
+                                          for run in VARIANTS}
+        path = PROJECT_ROOT / "outputs" / "analysis" / "mechanism" / f"{experiment}_variants.json"
+        path.write_text(json.dumps(result, indent=1))
+        print(json.dumps({"experiment": experiment, "written": str(path.relative_to(PROJECT_ROOT))}))
+
+
 if __name__ == "__main__":
-    main()
+    import sys
+    variants() if sys.argv[1:] == ["variants"] else main()
