@@ -11,6 +11,9 @@ defaults:
   - method@methods.robust_shred_v1: robust_shred_v1
   - method@methods.robust_shred_v1_residual: robust_shred_v1_residual
   - method@methods.robust_shred_v2: robust_shred_v2
+  - method@methods.robust_shred_v2_nonorm: robust_shred_v2_nonorm
+  - method@methods.robust_shred_v2_uniform: robust_shred_v2_uniform
+  - method@methods.robust_shred_v1_norm: robust_shred_v1_norm
   - method@methods.senseiver_sdn: senseiver_sdn
   - method@methods.gappy_pod: gappy_pod
   - method@methods.nn_plain: nn_plain

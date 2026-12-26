@@ -1,0 +1,19 @@
+# @package _global_
+# Stage 6, phase split (as core_grid_phase): why does v2 beat SHRED under garbage? Three variants of v1/v2 trained on silent garbage;
+# compared with the garbage-trained SHRED, v1 and v2 of core_grid_phase (not retrained). record: experiments/mechanism/README.md
+name: mechanism_phase
+data:
+  split_mode: phase
+  period: 59
+train: {epochs: 3000, patience: 25}
+runs:
+  - {method: robust_shred_v2_nonorm, train: garbage}
+  - {method: robust_shred_v1_norm, train: garbage}
+  - {method: robust_shred_v2_uniform, train: garbage}
+eval:
+  seeds: [0, 1, 2, 3, 4]
+  conditions:
+    - {corruption: garbage, flags: silent, ks: all}
+    - {corruption: stuck, flags: silent, ks: all}
+    - {corruption: missing, flags: silent, ks: all}
+    - {corruption: missing, flags: oracle, ks: all}
