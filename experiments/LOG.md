@@ -17,6 +17,12 @@ Conclusion: <what we take from it, or "not written">
 
 ---
 
+## 2026-12-26 · mechanism-response · exp · PR #<n> · tentative
+Follow-up to mechanism, asked by the user: does the probe-token LayerNorm limit a probe's pull at realistic garbage, or mainly help training? The 6a.1 extreme-reading test (same z, stream [seed, 11]) on the trained v1_norm and v2_nonorm, both splits, inference only.
+Result: interleaved, latent change a = 16 / a = 0.5: v1 15.7 → v1_norm 1.0; v2 0.83 vs v2_nonorm 9.3. At a = 0.5 (= the training garbage) the norm cuts the latent change by a third (v1 0.133 → 0.085, v2_nonorm 0.110 → v2 0.072; 5/5 seeds each) and the error rise (0.0036 → 0.0015, 0.0019 → 0.0013). Phase: same direction for v1 (5/5, smaller); v2 pair mixed (seed 0 failed).
+Conclusion: the norm causes the bound, and it already acts at the training amplitude; the stage's "only far outside the training garbage" came from the v2-vs-SHRED comparison across architectures and is corrected. Limiting and better clean accuracy both contribute; their shares are not separated.
+→ experiments/mechanism/README.md (Follow-up), notebooks/mechanism.ipynb, scripts/analyze_mechanism.py, outputs/analysis/mechanism/*_variants.json (local only)
+
 ## 2026-12-24 · mechanism · feat+exp · PR #<n> · tentative
 Why does v2 beat SHRED under silent garbage: normalised probe tokens, attention, or averaging of per-lag noise? 6a: inference on core_grid / core_grid_phase garbage-trained SHRED, v1, v2 (seeds 0–4): extreme-reading response (one probe 0.5 + a z, a = 0–16), equal attention weights in v2, constant garbage (new stream [seed, 10]), score − clean. 6b: three variants off by default (`cross_norm_kv`, `embed_norm`, `cross_attention: uniform`; same initial weights as the parent, tested; 294 stored fingerprints unchanged, 30 checkpoints reproduce their scores exactly), `mechanism` and `mechanism_phase`, garbage, 3000 epochs / patience 25, 30 trainings.
 Result: interleaved score (mean k = 1–4): SHRED 0.0334, v1 0.0327, v2 0.0187, v2_nonorm 0.0264, v1_norm 0.0186, v2_uniform 0.0457 (clean 0.0232, 2× v2). v2 > v2_nonorm and v1_norm > v1 (5/5, gaps above std); share of lead 0.52. v2 > v2_uniform (5/5). Constant garbage: SHRED − v2 gap 0.0466 vs 0.0147. Latent change a = 16 / a = 0.5: SHRED 10.9, v1 15.7, v2 0.83, but at a ≤ 0.5 the models respond alike. Equal weights at inference in trained v2: 0.234. Phase: no variant beats v2 or SHRED; seed 0 of v2_nonorm and v2_uniform failed to train (clean 0.371).

@@ -1,7 +1,7 @@
 # mechanism
 
 **Status:** tentative
-**Code:** branch `exp/mechanism`, PR #<n>
+**Code:** branch `exp/mechanism`, PR #26; follow-up `exp/mechanism-response`, PR #<n>
 
 ## Question
 
@@ -184,3 +184,37 @@ trainings failed.
 Not run (would need authorisation): the response curve and constant-garbage test for the three trained variants (the
 direct test of whether v1_norm and v2_nonorm differ in bound or in training); an equal-weight variant that keeps
 distinct latent queries; a rerun of the two failed phase trainings.
+
+## Follow-up (2026-12-26): response curve of the trained variants
+
+Asked by the user after the stage: does the norm limit a probe's pull at the garbage the models actually see, or does
+it mainly make training work better? The 6a.1 test, with the same z (stream `[seed, 11]`), on `v1_norm` and
+`v2_nonorm` of both experiments (`scripts/analyze_mechanism.py variants` →
+`outputs/analysis/mechanism/{mechanism,mechanism_phase}_variants.json`). Inference only; no new trainings.
+
+| | a = 16 / a = 0.5 | latent change at a = 0.5 | field-error rise at a = 0.5 |
+|---|---|---|---|
+| interleaved v1 | 15.71 ± 4.13 | 0.133 ± 0.009 | 0.0036 ± 0.0013 |
+| interleaved v1_norm | 1.01 ± 0.10 | 0.085 ± 0.006 | 0.0015 ± 0.0006 |
+| interleaved v2_nonorm | 9.29 ± 0.88 | 0.110 ± 0.012 | 0.0019 ± 0.0003 |
+| interleaved v2 | 0.83 ± 0.04 | 0.072 ± 0.004 | 0.0013 ± 0.0002 |
+| phase v1 | 14.53 ± 5.58 | 0.137 ± 0.029 | 0.0050 ± 0.0028 |
+| phase v1_norm | 1.49 ± 0.44 | 0.119 ± 0.027 | 0.0033 ± 0.0021 |
+| phase v2_nonorm | 11.93 ± 11.72* | 0.113 ± 0.064* | 0.0043 ± 0.0023* |
+| phase v2 | 0.87 ± 0.08 | 0.130 ± 0.038 | 0.0025 ± 0.0015 |
+
+\* includes the failed seed 0.
+
+- **The plateau comes from the norm, in both directions.** Adding it flattens v1's curve (15.7 → 1.0); removing it
+  makes v2's grow like SHRED's (0.83 → 9.3).
+- **The norm also limits the pull at the training amplitude.** a = 0.5 with z ~ N(0, 1) is exactly the training
+  garbage. There the norm reduces the latent change by about a third in both pairs, on 5/5 seeds on the interleaved
+  split (v1 → v1_norm −0.040 to −0.059; v2_nonorm → v2 −0.022 to −0.056), and the field-error rise drops too
+  (0.0036 → 0.0015; 0.0019 → 0.0013). Phase: v1_norm lower on 5/5 seeds but by less; v2 vs v2_nonorm mixed (3/5,
+  seed 0 failed).
+- **Correction to the stage conclusion.** "The bound engages only far outside the training garbage" came from
+  comparing v2 with SHRED, two different architectures. Within matched pairs the norm already acts at a = 0.5. The
+  limiting explanation therefore holds at realistic garbage too; better clean accuracy (v1_norm 0.0101 vs v1 0.0153)
+  comes on top of it. This test cannot say how much of the score gap each part explains.
+- Normalised models move slightly more at a = 0, a reading stuck at exactly 0.5 (v1_norm 0.111 vs v1 0.102, v2 0.096
+  vs v2_nonorm 0.079).
